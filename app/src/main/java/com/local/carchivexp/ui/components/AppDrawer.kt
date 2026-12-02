@@ -43,7 +43,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.local.carchivexp.BuildConfig
+import androidx.compose.material.icons.outlined.AddLink
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.FolderShared
+import androidx.compose.material.icons.outlined.LinkOff
+import com.local.carchivexp.data.locations.LocationType
+import com.local.carchivexp.data.locations.StorageLocation
 import com.local.carchivexp.data.shizuku.ShizukuState
+import com.local.carchivexp.data.vfs.VfsPaths
 import com.local.carchivexp.data.vfs.VfsRouter
 import com.local.carchivexp.ui.BrowserTab
 import com.local.carchivexp.ui.StorageInfo
@@ -71,6 +78,10 @@ fun AppDrawer(
     activeTab: Int,
     allFilesAccess: Boolean,
     shizuku: ShizukuState,
+    locations: List<StorageLocation>,
+    onOpenLocation: (StorageLocation) -> Unit,
+    onAddLocation: () -> Unit,
+    onRemoveLocation: (StorageLocation) -> Unit,
     onOpen: (String) -> Unit,
     onSelectTab: (Int) -> Unit,
     onCloseTab: (Int) -> Unit,
@@ -148,6 +159,37 @@ fun AppDrawer(
                     onClick = { onOpen(p.path) },
                 )
             }
+
+            SectionTitle("Nuvem e outros locais")
+            locations.forEach { loc ->
+                val path = VfsPaths.virtualRoot(if (loc.type == LocationType.SAF) VfsPaths.SAF else VfsPaths.DAV, loc.id)
+                NavigationDrawerItem(
+                    icon = { Icon(if (loc.type == LocationType.WEBDAV) Icons.Outlined.Cloud else Icons.Outlined.FolderShared, null) },
+                    label = {
+                        Column {
+                            Text(loc.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (loc.type == LocationType.WEBDAV) "WebDAV" else "Pasta de outro app",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    badge = {
+                        IconButton(onClick = { onRemoveLocation(loc) }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Outlined.LinkOff, "Remover local", modifier = Modifier.size(18.dp))
+                        }
+                    },
+                    selected = currentPath == path || currentPath.startsWith("$path/"),
+                    onClick = { onOpenLocation(loc) },
+                )
+            }
+            NavigationDrawerItem(
+                icon = { Icon(Icons.Outlined.AddLink, null) },
+                label = { Text("Adicionar local") },
+                selected = false,
+                onClick = onAddLocation,
+            )
 
             SectionTitle("Abas")
             tabs.forEachIndexed { index, tab ->

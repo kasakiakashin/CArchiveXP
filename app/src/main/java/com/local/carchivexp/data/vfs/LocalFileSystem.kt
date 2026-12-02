@@ -2,6 +2,9 @@ package com.local.carchivexp.data.vfs
 
 import com.local.carchivexp.RemoteFileEntry
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
 
 /** Backend direto via java.io / java.nio para caminhos comuns (requer Acesso Total no Android 11+). */
 object LocalFileSystem : FileSystemProvider {
@@ -37,5 +40,21 @@ object LocalFileSystem : FileSystemProvider {
     override fun getDetails(path: String): RemoteFileEntry? {
         val f = File(path)
         return if (f.exists()) FileOps.entryOf(f) else null
+    }
+
+    override fun read(path: String): InputStream = FileInputStream(File(path))
+
+    override fun write(path: String, input: InputStream, size: Long) {
+        val f = File(path)
+        f.parentFile?.mkdirs()
+        val tmp = File(f.parentFile, ".${f.name}.part")
+        try {
+            FileOutputStream(tmp).use { input.copyTo(it, 1 shl 16) }
+            if (f.exists()) f.delete()
+            if (!tmp.renameTo(f)) throw VfsException("Falha ao gravar ${f.name}")
+        } catch (e: Exception) {
+            tmp.delete()
+            throw e
+        }
     }
 }

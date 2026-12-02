@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTP sem TLS é permitido para servidores WebDAV na rede local (NAS, PC).
+     A tela de cadastro avisa o usuário quando o endereço usa http://. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -150,7 +150,7 @@ fun FileRow(
         ) {
             when {
                 selected -> Icon(Icons.Filled.Check, "Selecionado", tint = cs.onPrimary, modifier = Modifier.size(22.dp))
-                showThumbnail && kind == FileKind.IMAGE && !VfsRouter.isRestricted(entry.path) -> {
+                showThumbnail && kind == FileKind.IMAGE && entry.path.startsWith("/") && !VfsRouter.isRestricted(entry.path) -> {
                     Icon(visual.icon, null, tint = visual.tint, modifier = Modifier.size(22.dp))
                     AsyncImage(
                         model = ImageRequest.Builder(ctx)

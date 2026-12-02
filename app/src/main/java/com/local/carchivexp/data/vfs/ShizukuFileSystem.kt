@@ -3,6 +3,7 @@ package com.local.carchivexp.data.vfs
 import com.local.carchivexp.RemoteFileEntry
 import com.local.carchivexp.data.shizuku.ShizukuBridge
 import java.io.File
+import java.io.InputStream
 
 /** Backend privilegiado: delega tudo ao [com.local.carchivexp.IPrivilegedFileService] (UID shell). */
 object ShizukuFileSystem : FileSystemProvider {
@@ -43,4 +44,13 @@ object ShizukuFileSystem : FileSystemProvider {
         svc.movePath(srcPath, dstPath, mode.code)
 
     override fun getDetails(path: String): RemoteFileEntry? = svc.stat(path)
+
+    private fun streamsUnsupported(): Nothing = throw VfsException(
+        "Transferir entre pastas protegidas (Android/data, obb) e a nuvem ainda não é suportado. " +
+            "Passe pelo armazenamento interno primeiro."
+    )
+
+    override fun read(path: String): InputStream = streamsUnsupported()
+
+    override fun write(path: String, input: InputStream, size: Long) = streamsUnsupported()
 }

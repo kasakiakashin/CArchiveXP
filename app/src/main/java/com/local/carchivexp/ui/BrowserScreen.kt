@@ -94,6 +94,7 @@ import com.local.carchivexp.data.settings.Density
 import com.local.carchivexp.data.settings.SettingsRepository
 import com.local.carchivexp.data.settings.SortKey
 import com.local.carchivexp.data.shizuku.ShizukuState
+import com.local.carchivexp.data.vfs.VfsPaths
 import com.local.carchivexp.data.vfs.VfsRouter
 import com.local.carchivexp.ui.components.AppDrawer
 import com.local.carchivexp.ui.components.ConfirmDeleteDialog
@@ -102,7 +103,9 @@ import com.local.carchivexp.ui.components.FileRow
 import com.local.carchivexp.ui.components.NameInputDialog
 import com.local.carchivexp.ui.components.PropertiesDialog
 import kotlinx.coroutines.launch
-import java.io.File
+import com.local.carchivexp.ui.components.AddLocationDialog
+import com.local.carchivexp.ui.components.ConfirmRemoveLocationDialog
+import com.local.carchivexp.ui.components.WebDavDialog
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -110,11 +113,14 @@ fun BrowserScreen(
     viewModel: BrowserViewModel,
     onRequestAllFilesAccess: () -> Unit,
     onOpenFile: (String) -> Unit,
+    onOpenUri: (android.net.Uri, String) -> Unit,
+    onPickSafFolder: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val shizuku by viewModel.shizukuState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val locations by viewModel.locations.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -124,6 +130,8 @@ fun BrowserScreen(
             when (e) {
                 is UiEvent.Message -> snackbar.showSnackbar(e.text)
                 is UiEvent.OpenFile -> onOpenFile(e.path)
+                is UiEvent.OpenUri -> onOpenUri(e.uri, e.name)
+                UiEvent.PickSafFolder -> onPickSafFolder()
             }
         }
     }
@@ -148,6 +156,10 @@ fun BrowserScreen(
                 activeTab = state.activeTab,
                 allFilesAccess = state.allFilesAccess,
                 shizuku = shizuku,
+                locations = locations,
+                onOpenLocation = { closeDrawerThen { viewModel.openLocation(it) } },
+                onAddLocation = { closeDrawerThen(viewModel::requestAddLocation) },
+                onRemoveLocation = viewModel::requestRemoveLocation,
                 onOpen = { closeDrawerThen { viewModel.navigateTo(it) } },
                 onSelectTab = { closeDrawerThen { viewModel.selectTab(it) } },
                 onCloseTab = viewModel::closeTab,
@@ -181,7 +193,7 @@ fun BrowserScreen(
                             onProperties = { viewModel.showProperties(state.currentPath) },
                         )
                     }
-                    if (state.currentPath != VfsRouter.ROOT) {
+                    if (state.currentPath != VfsRouter.ROOT && !VfsPaths.isLocationRoot(state.currentPath)) {
                         Breadcrumbs(path = state.currentPath, onOpen = viewModel::navigateTo)
                     }
                     if (state.tabs.size > 1) {
@@ -304,11 +316,20 @@ private fun Dialogs(state: BrowserUiState, vm: BrowserViewModel) {
             onConfirm = { vm.rename(d.entry, it) }, onDismiss = vm::dismissDialog,
         )
         is DialogState.ConfirmDelete -> ConfirmDeleteDialog(
-            names = d.paths.map { File(it).name },
+            names = d.paths.map { VfsPaths.name(it) },
             onConfirm = { vm.confirmDelete(d.paths) }, onDismiss = vm::dismissDialog,
         )
         is DialogState.Properties -> PropertiesDialog(d.path, d.details, d.error, vm::dismissDialog)
         is DialogState.Conflict -> ConflictDialog(d.names, vm::resolveConflict, vm::dismissDialog)
+        DialogState.AddLocation -> AddLocationDialog(
+            onSaf = vm::chooseSafLocation, onWebDav = vm::chooseWebDavLocation, onDismiss = vm::dismissDialog,
+        )
+        is DialogState.WebDav -> WebDavDialog(
+            testing = d.testing, error = d.error, onSave = vm::saveWebDav, onDismiss = vm::dismissDialog,
+        )
+        is DialogState.ConfirmRemoveLocation -> ConfirmRemoveLocationDialog(
+            d.location, onConfirm = { vm.removeLocation(d.location) }, onDismiss = vm::dismissDialog,
+        )
     }
 }
 
@@ -478,6 +499,16 @@ private fun Breadcrumbs(path: String, onOpen: (String) -> Unit) {
 
 private fun buildCrumbs(path: String): List<Pair<String, String>> {
     val root = VfsRouter.ROOT
+    if (VfsPaths.isVirtual(path)) {
+        val locRoot = VfsPaths.rootOf(path)
+        val list = mutableListOf(folderTitle(locRoot) to locRoot)
+        var acc = locRoot
+        VfsPaths.relative(path).split('/').filter { it.isNotEmpty() }.forEach { seg ->
+            acc = "$acc/$seg"
+            list += seg to acc
+        }
+        return list
+    }
     return if (path == root || path.startsWith("$root/")) {
         val list = mutableListOf("Interno" to root)
         var acc = root

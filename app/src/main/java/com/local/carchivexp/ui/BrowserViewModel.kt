@@ -9,7 +9,14 @@ import android.os.StatFs
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.content.Intent
+import android.net.Uri
 import com.local.carchivexp.RemoteFileEntry
+import com.local.carchivexp.data.locations.CredentialCipher
+import com.local.carchivexp.data.locations.LocationType
+import com.local.carchivexp.data.locations.LocationsRepository
+import com.local.carchivexp.data.locations.StorageLocation
+import com.local.carchivexp.data.vfs.WebDavFileSystem
 import com.local.carchivexp.data.settings.AppSettings
 import com.local.carchivexp.data.settings.SettingsRepository
 import com.local.carchivexp.data.settings.SortKey
@@ -17,6 +24,7 @@ import com.local.carchivexp.data.shizuku.ShizukuBridge
 import com.local.carchivexp.data.shizuku.ShizukuState
 import com.local.carchivexp.data.vfs.ConflictMode
 import com.local.carchivexp.data.vfs.FileDetails
+import com.local.carchivexp.data.vfs.VfsPaths
 import com.local.carchivexp.data.vfs.VfsRouter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,10 +44,11 @@ data class BrowserTab(val id: Long, val path: String) {
     val title: String get() = folderTitle(path)
 }
 
-fun folderTitle(path: String): String = when (path) {
-    VfsRouter.ROOT -> "Armazenamento interno"
-    "/" -> "Raiz"
-    else -> File(path).name.ifEmpty { path }
+fun folderTitle(path: String): String = when {
+    path == VfsRouter.ROOT -> "Armazenamento interno"
+    path == "/" -> "Raiz"
+    VfsPaths.isLocationRoot(path) -> LocationsRepository.find(VfsPaths.locationId(path))?.name ?: "Local removido"
+    else -> VfsPaths.name(path)
 }
 
 data class Clipboard(val paths: List<String>, val move: Boolean)
@@ -56,11 +65,16 @@ sealed interface DialogState {
     data class ConfirmDelete(val paths: List<String>) : DialogState
     data class Properties(val path: String, val details: FileDetails?, val error: String? = null) : DialogState
     data class Conflict(val names: List<String>, val clipboard: Clipboard, val destDir: String) : DialogState
+    data object AddLocation : DialogState
+    data class WebDav(val testing: Boolean = false, val error: String? = null) : DialogState
+    data class ConfirmRemoveLocation(val location: StorageLocation) : DialogState
 }
 
 sealed interface UiEvent {
     data class Message(val text: String) : UiEvent
     data class OpenFile(val path: String) : UiEvent
+    data class OpenUri(val uri: Uri, val name: String) : UiEvent
+    data object PickSafFolder : UiEvent
 }
 
 data class BrowserUiState(
@@ -87,6 +101,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     val shizukuState: StateFlow<ShizukuState> = ShizukuBridge.state
     val settings: StateFlow<AppSettings> = SettingsRepository.settings
+    val locations: StateFlow<List<StorageLocation>> = LocationsRepository.locations
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
@@ -167,13 +182,36 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         when {
             entry.isDirectory -> navigateTo(entry.path)
             VfsRouter.isRestricted(entry.path) -> showProperties(entry.path)
+            VfsPaths.scheme(entry.path) == VfsPaths.SAF -> viewModelScope.launch {
+                val uri = withContext(Dispatchers.IO) { runCatching { VfsRouter.contentUri(entry.path) }.getOrNull() }
+                if (uri != null) _events.tryEmit(UiEvent.OpenUri(uri, entry.name))
+                else message("Não foi possível abrir \"${entry.name}\"")
+            }
+            VfsRouter.isRemote(entry.path) -> downloadAndOpen(entry)
             else -> _events.tryEmit(UiEvent.OpenFile(entry.path))
+        }
+    }
+
+    /** Baixa um arquivo da nuvem para o cache e abre com outro app. */
+    private fun downloadAndOpen(entry: RemoteFileEntry) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = "Baixando ${entry.name}…") }
+            val dir = File(getApplication<Application>().cacheDir, "open")
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    dir.listFiles()?.forEach { it.delete() } // mantém só o arquivo atual no cache
+                    VfsRouter.downloadTo(entry.path, dir)
+                }
+            }
+            _state.update { it.copy(busy = null) }
+            result.onSuccess { _events.tryEmit(UiEvent.OpenFile(it.absolutePath)) }
+                .onFailure { message(it.message ?: "Falha ao baixar") }
         }
     }
 
     fun canGoUp(): Boolean {
         val p = _state.value.currentPath
-        return p != VfsRouter.ROOT && p != "/" && File(p).parent != null
+        return p != VfsRouter.ROOT && VfsPaths.parent(p) != null
     }
 
     /** @return true se consumiu o "voltar". */
@@ -186,7 +224,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             clearSelection(); return true
         }
         if (!canGoUp()) return false
-        navigateTo(File(s.currentPath).parent!!)
+        navigateTo(VfsPaths.parent(s.currentPath)!!)
         return true
     }
 
@@ -220,6 +258,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun describeError(path: String, e: Throwable): String = when {
+        VfsPaths.isVirtual(path) -> e.message ?: "Não foi possível abrir este local"
         VfsRouter.isRestricted(path) && ShizukuBridge.state.value != ShizukuState.READY ->
             "Esta pasta é protegida pelo Android.\nConecte o Shizuku para abri-la."
         !_state.value.allFilesAccess ->
@@ -320,7 +359,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val dest = _state.value.currentPath
         viewModelScope.launch {
             val conflicts = withContext(Dispatchers.IO) {
-                runCatching { VfsRouter.findConflicts(clip.paths, dest) }.getOrDefault(emptyList())
+                runCatching { VfsRouter.findConflicts(clip.paths, dest, clip.move) }.getOrDefault(emptyList())
             }
             if (conflicts.isNotEmpty()) {
                 _state.update { it.copy(dialog = DialogState.Conflict(conflicts, clip, dest)) }
@@ -345,7 +384,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(busy = "$verb ${(done + 1).coerceAtMost(total)} de $total · $name") }
                 }
             }
-            invalidate(dest, *clip.paths.mapNotNull { File(it).parent }.toTypedArray())
+            invalidate(dest, *clip.paths.mapNotNull { VfsPaths.parent(it) }.toTypedArray())
             _state.update {
                 it.copy(busy = null, clipboard = if (clip.move && result.failed.isEmpty()) null else it.clipboard)
             }
@@ -377,7 +416,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (newName.trim() == entry.name) return
         launchIo("Renomeado") {
             VfsRouter.rename(entry.path, newName.trim())
-            invalidate(File(entry.path).parent ?: "")
+            invalidate(VfsPaths.parent(entry.path) ?: "")
             clearSelection()
         }
     }
@@ -396,10 +435,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 paths.forEach { p ->
                     val success = runCatching { VfsRouter.delete(p) }.getOrDefault(false)
-                    if (success) ok++ else failed += File(p).name
+                    if (success) ok++ else failed += VfsPaths.name(p)
                 }
             }
-            invalidate(*paths.mapNotNull { File(it).parent }.toTypedArray())
+            invalidate(*paths.mapNotNull { VfsPaths.parent(it) }.toTypedArray())
             _state.update { s -> s.copy(busy = null, selection = emptySet()) }
             report(ok, failed, "excluído(s)")
             load(force = true)
@@ -438,6 +477,119 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val msg = if (failed.isEmpty()) "${plural(ok, "item", "itens")} $verb"
         else "$ok $verb, ${failed.size} com falha: ${failed.take(2).joinToString("; ")}"
         message(msg)
+    }
+
+    // endregion
+
+    // region Locais (seletor do Android e WebDAV)
+
+    fun openLocation(location: StorageLocation) {
+        val scheme = if (location.type == LocationType.SAF) VfsPaths.SAF else VfsPaths.DAV
+        navigateTo(VfsPaths.virtualRoot(scheme, location.id))
+    }
+
+    fun requestAddLocation() = _state.update { it.copy(dialog = DialogState.AddLocation) }
+
+    fun chooseSafLocation() {
+        dismissDialog()
+        _events.tryEmit(UiEvent.PickSafFolder)
+    }
+
+    fun chooseWebDavLocation() = _state.update { it.copy(dialog = DialogState.WebDav()) }
+
+    /** Chamado com a pasta escolhida no seletor do Android. */
+    fun addSafLocation(treeUri: Uri, displayName: String?) {
+        val ctx = getApplication<Application>()
+        runCatching {
+            ctx.contentResolver.takePersistableUriPermission(
+                treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+        }.onFailure {
+            message("O app escolhido não permite acesso permanente a essa pasta")
+            return
+        }
+        val existing = LocationsRepository.locations.value.firstOrNull { it.uri == treeUri.toString() }
+        val location = existing ?: StorageLocation(
+            id = LocationsRepository.newId(),
+            type = LocationType.SAF,
+            name = displayName?.takeIf { it.isNotBlank() } ?: "Pasta externa",
+            uri = treeUri.toString(),
+        ).also { LocationsRepository.add(it) }
+        openLocation(location)
+    }
+
+    fun saveWebDav(name: String, rawUrl: String, username: String, password: String) {
+        var url = rawUrl.trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://$url"
+        _state.update { it.copy(dialog = DialogState.WebDav(testing = true)) }
+        viewModelScope.launch {
+            // Para Nextcloud/ownCloud, se o usuário colar só o domínio, tenta o caminho padrão.
+            val candidates = buildList {
+                add(url)
+                if (!url.contains("remote.php") && username.isNotBlank()) {
+                    add(url.trimEnd('/') + "/remote.php/dav/files/" + Uri.encode(username.trim()))
+                }
+            }
+            var lastError: Throwable? = null
+            var working: String? = null
+            withContext(Dispatchers.IO) {
+                for (candidate in candidates) {
+                    val result = runCatching {
+                        WebDavFileSystem(candidate, username.trim(), password, "test", name).testConnection()
+                    }
+                    if (result.isSuccess) { working = candidate; break }
+                    lastError = result.exceptionOrNull()
+                }
+            }
+            if (_state.value.dialog !is DialogState.WebDav) return@launch // usuário cancelou
+            val ok = working
+            if (ok == null) {
+                _state.update {
+                    it.copy(dialog = DialogState.WebDav(error = lastError?.message ?: "Não foi possível conectar"))
+                }
+                return@launch
+            }
+            val location = StorageLocation(
+                id = LocationsRepository.newId(),
+                type = LocationType.WEBDAV,
+                name = name.trim().ifEmpty { Uri.parse(ok).host ?: "WebDAV" },
+                uri = ok,
+                username = username.trim(),
+                secret = withContext(Dispatchers.IO) { CredentialCipher.encrypt(password) },
+            )
+            LocationsRepository.add(location)
+            dismissDialog()
+            message("\"${location.name}\" conectado")
+            openLocation(location)
+        }
+    }
+
+    fun requestRemoveLocation(location: StorageLocation) =
+        _state.update { it.copy(dialog = DialogState.ConfirmRemoveLocation(location)) }
+
+    fun removeLocation(location: StorageLocation) {
+        dismissDialog()
+        if (location.type == LocationType.SAF) {
+            runCatching {
+                getApplication<Application>().contentResolver.releasePersistableUriPermission(
+                    Uri.parse(location.uri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            }
+        }
+        LocationsRepository.remove(location.id)
+        VfsRouter.forgetProvider(location.id)
+        // Abas que estavam dentro do local voltam para o armazenamento interno.
+        val prefix = "://${location.id}"
+        _state.update { s ->
+            s.copy(
+                tabs = s.tabs.map { t -> if (t.path.contains(prefix)) t.copy(path = VfsRouter.ROOT) else t },
+                clipboard = s.clipboard?.takeUnless { c -> c.paths.any { it.contains(prefix) } },
+            )
+        }
+        synchronized(cache) { cache.keys.removeAll { it.contains(prefix) } }
+        message("\"${location.name}\" removido. Nenhum arquivo foi apagado.")
+        load(force = true)
     }
 
     // endregion

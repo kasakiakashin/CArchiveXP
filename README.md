@@ -6,7 +6,8 @@ Gerenciador de arquivos Android nativo (Kotlin + Jetpack Compose) focado em nave
 
 - Navegação instantânea com cache, abas múltiplas e trilha de pastas (breadcrumbs)
 - Gaveta lateral com atalhos (Downloads, Câmera, Imagens, Documentos, Android/data, Android/obb) e uso do armazenamento
-- Copiar, mover, renomear, excluir, nova pasta e propriedades, com seleção múltipla
+- Copiar, recortar, renomear, excluir, nova pasta e propriedades, com seleção múltipla
+- Nuvem e outros locais: servidores WebDAV (Nextcloud, ownCloud, pCloud, Koofr, NAS) e pastas liberadas por outros apps pelo seletor do Android (cartão SD, pendrive, OneDrive, Nextcloud…). Copiar e recortar funcionam entre o celular e esses locais
 - Resolução de conflitos: substituir, pular ou manter ambos (`nome (1).ext`)
 - Acesso a `Android/data` e `Android/obb` por um serviço privilegiado do Shizuku (UID shell), sem passar bytes por IPC
 - Temas: seguir o sistema, claro, escuro e preto AMOLED, com 8 cores de destaque ou Material You
@@ -32,7 +33,8 @@ app/src/main/
 ├── aidl/com/local/carchivexp/      # IPrivilegedFileService + RemoteFileEntry
 └── java/com/local/carchivexp/
     ├── data/shizuku/               # PrivilegedFileService (processo remoto) e ShizukuBridge
-    ├── data/vfs/                   # FileOps, LocalFileSystem, ShizukuFileSystem, VfsRouter
+    ├── data/vfs/                   # FileOps, Local/Shizuku/Saf/WebDav FileSystem, VfsRouter, VfsPaths
+    ├── data/locations/             # Locais adicionados e senha cifrada no Android Keystore
     ├── data/settings/              # Preferências e temas
     └── ui/                         # Compose: navegador, gaveta, configurações, tema
 ```
@@ -41,6 +43,7 @@ app/src/main/
 
 | Versão | Mudanças |
 |--------|----------|
+| 1.2.0 | Nuvem e outros locais: WebDAV/Nextcloud e pastas de outros apps (seletor do Android); copiar e recortar entre celular e nuvem; abrir arquivos remotos |
 | 1.1.1 | Botão "Mover" renomeado para "Recortar" (recortar e colar), com ícone de tesoura |
 | 1.1.0 | Renomeado para CArchiveXP; novo visual com gaveta lateral, temas e cores de destaque, miniaturas, abrir arquivos com outros apps |
 | 1.0.0 | Versão inicial (OmniFiles) |
