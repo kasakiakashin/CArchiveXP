@@ -26,7 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -218,8 +218,8 @@ fun BrowserScreen(
                             Spacer(Modifier.width(12.dp))
                             ExtendedFloatingActionButton(
                                 onClick = viewModel::paste,
-                                icon = { Icon(Icons.Filled.ContentPaste, null) },
-                                text = { Text(if (clip.move) "Mover aqui (${clip.paths.size})" else "Colar aqui (${clip.paths.size})") },
+                                icon = { Icon(if (clip.move) Icons.Filled.ContentCut else Icons.Filled.ContentPaste, null) },
+                                text = { Text("Colar aqui (${clip.paths.size})") },
                             )
                         }
                     } else {
@@ -421,7 +421,7 @@ private fun SelectionBottomBar(
     BottomAppBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             BarAction(Icons.Filled.ContentCopy, "Copiar", onClick = onCopy)
-            BarAction(Icons.AutoMirrored.Filled.DriveFileMove, "Mover", onClick = onMove)
+            BarAction(Icons.Filled.ContentCut, "Recortar", onClick = onMove)
             BarAction(Icons.Outlined.DriveFileRenameOutline, "Renomear", enabled = single, onClick = onRename)
             BarAction(Icons.Outlined.Delete, "Excluir", onClick = onDelete)
             BarAction(Icons.Outlined.Info, "Detalhes", enabled = single, onClick = onProperties)

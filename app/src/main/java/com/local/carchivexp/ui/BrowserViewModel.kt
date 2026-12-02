@@ -310,7 +310,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val sel = _state.value.selection.toList()
         if (sel.isEmpty()) return
         _state.update { it.copy(clipboard = Clipboard(sel, move), selection = emptySet()) }
-        message("${plural(sel.size, "item", "itens")} pronto(s) para ${if (move) "mover" else "copiar"}")
+        message("${plural(sel.size, "item", "itens")} ${if (move) "recortado(s)" else "copiado(s)"}. Abra a pasta de destino e toque em Colar aqui.")
     }
 
     fun clearClipboard() = _state.update { it.copy(clipboard = null) }

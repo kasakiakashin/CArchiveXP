@@ -41,5 +41,6 @@ app/src/main/
 
 | Versão | Mudanças |
 |--------|----------|
+| 1.1.1 | Botão "Mover" renomeado para "Recortar" (recortar e colar), com ícone de tesoura |
 | 1.1.0 | Renomeado para CArchiveXP; novo visual com gaveta lateral, temas e cores de destaque, miniaturas, abrir arquivos com outros apps |
 | 1.0.0 | Versão inicial (OmniFiles) |
